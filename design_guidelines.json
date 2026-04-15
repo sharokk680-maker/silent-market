@@ -1,0 +1,71 @@
+{
+  "project_name": "Souq Soot (السوق الصامت)",
+  "theme_archetype": {
+    "type": "Organic & Earthy",
+    "theme": "Light",
+    "vibe": "Digital calm, no infinite scroll, Moroccan heritage, grounded, matte"
+  },
+  "typography": {
+    "primary_font": "Tajawal",
+    "body_font": "Tajawal",
+    "hierarchy": {
+      "h1": "text-4xl tracking-tight font-bold text-gray-900",
+      "h2": "text-2xl tracking-tight font-semibold text-gray-800",
+      "h3": "text-xl font-medium text-gray-800",
+      "body": "text-base leading-relaxed text-gray-700",
+      "small": "text-sm text-gray-500"
+    },
+    "guidelines": "Do not use Inter. Use Tajawal for full Arabic RTL support. Use logical text alignments (text-start, text-end)."
+  },
+  "colors": {
+    "primary": "#4A5D23",
+    "primary_hover": "#3D4D1D",
+    "primary_light": "#E8ECE1",
+    "secondary": "#D4AF37",
+    "secondary_hover": "#C5A030",
+    "background": "#F9F9F9",
+    "surface": "#FFFFFF",
+    "text": "#1A1A1A",
+    "text_muted": "#666666",
+    "border": "#E5E5E5",
+    "danger": "#D32F2F",
+    "success": "#388E3C"
+  },
+  "layout_and_spacing": {
+    "spacing_scale": "p-4, p-6, p-8",
+    "container": "max-w-md mx-auto min-h-screen bg-gray-50 shadow-2xl overflow-hidden relative pb-20",
+    "rtl_guidelines": "Critical: Add dir=\"rtl\" to the root container. Use logical properties like ms-*, me-*, ps-*, pe-* instead of ml, mr, pl, pr. Keep margins consistent with Arabic reading direction.",
+    "borders_and_shadows": "Matte, solid surfaces. 1px borders (border-gray-200). Subtle shadow-sm for cards. rounded-2xl for primary cards."
+  },
+  "components": {
+    "navigation": "Bottom tab bar for mobile-first feel. Sticky top header with title and back/refresh buttons. No hamburger menus.",
+    "cards": "Flat background (bg-white), 1px subtle border (border-gray-100), no heavy shadow. Generous internal padding (p-5 or p-6).",
+    "buttons": "Rounded-xl or rounded-full. Primary button: bg-[#4A5D23] text-white. Secondary: bg-[#D4AF37] text-white. Disabled states should look muted to preserve calm.",
+    "inputs": "Shadcn UI customized with Tailwind. rounded-xl, border-gray-200, focus:ring-[#4A5D23]. Background should be slightly off-white (bg-gray-50).",
+    "list_items": "Clear separator lines, avatar on the right (RTL start), text on the left (RTL end)."
+  },
+  "motion": {
+    "transitions": "Smooth, gentle transitions. transition-all duration-300 ease-in-out.",
+    "hover": "Slight lift (-translate-y-1) for service cards. Buttons should gently dim on hover."
+  },
+  "media": {
+    "images": {
+      "city_architecture_1": "https://images.unsplash.com/photo-1769717476849-672b259cf7df?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2OTV8MHwxfHNlYXJjaHwzfHxNb3JvY2NvJTIwY2l0eSUyMGFyY2hpdGVjdHVyZSUyMHZpbnRhZ2V8ZW58MHx8fHwxNzc2MjUxNzkwfDA&ixlib=rb-4.1.0&q=85",
+      "city_architecture_2": "https://images.unsplash.com/photo-1766309907740-5c210546bb6a?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2OTV8MHwxfHNlYXJjaHwyfHxNb3JvY2NvJTIwY2l0eSUyMGFyY2hpdGVjdHVyZSUyMHZpbnRhZ2V8ZW58MHx8fHwxNzc2MjUxNzkwfDA&ixlib=rb-4.1.0&q=85",
+      "service_plumber": "https://images.unsplash.com/photo-1676210133055-eab6ef033ce3?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxNzV8MHwxfHNlYXJjaHwzfHxwbHVtYmVyJTIwZWxlY3RyaWNpYW4lMjBjcmFmdHNtYW4lMjBoYW5kc3xlbnwwfHx8fDE3NzYyNTE3OTB8MA&ixlib=rb-4.1.0&q=85",
+      "service_electrician": "https://images.unsplash.com/photo-1661745797378-7b204b476303?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxNzV8MHwxfHNlYXJjaHwxfHxwbHVtYmVyJTIwZWxlY3RyaWNpYW4lMjBjcmFmdHNtYW4lMjBoYW5kc3xlbnwwfHx8fDE3NzYyNTE3OTB8MA&ixlib=rb-4.1.0&q=85",
+      "service_generic": "https://images.unsplash.com/photo-1676210134190-3f2c0d5cf58d?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxNzV8MHwxfHNlYXJjaHwyfHxwbHVtYmVyJTIwZWxlY3RyaWNpYW4lMjBjcmFmdHNtYW4lMjBoYW5kc3xlbnwwfHx8fDE3NzYyNTE3OTB8MA&ixlib=rb-4.1.0&q=85"
+    },
+    "icons": "lucide-react. Ensure direction is mirrored for RTL if needed."
+  },
+  "instructions_to_main_agent": [
+    "Since the target is a mobile app experience but we are building with React JS, encapsulate the main view within a 'max-w-md mx-auto min-h-screen bg-gray-50 shadow-2xl relative overflow-x-hidden' to emulate a mobile phone screen.",
+    "Ensure the application strictly follows Arabic RTL layout. Inject dir='rtl' on the HTML tag or root container.",
+    "Use CSS logical properties consistently: ms-* (margin-inline-start), me-* (margin-inline-end), ps-*, pe-*, text-start, and text-end.",
+    "Import and use 'Tajawal' font from Google Fonts. Add to tailwind config and root index.css.",
+    "Do NOT use infinite scroll. Implement a 'Manual Refresh / Pull to Refresh' button for the 'Wall of Silence' to enforce digital calm.",
+    "Use Shadcn components but strip away tech-heavy styling. Customize borders, colors, and shadows to match the 'organic, matte' archetype.",
+    "Ensure 'data-testid' is added to ALL interactive elements for robust automated testing.",
+    "Use the exact primary color #4A5D23 (Olive Green) and secondary color #D4AF37 (Light Gold)."
+  ]
+}
