@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, Alert, Linking, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../src/context/AuthContext';
 import { Colors } from '../src/constants/colors';
 import { apiPost } from '../src/utils/api';
 import { Ionicons } from '@expo/vector-icons';
+
+const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL;
 
 export default function SubscriptionScreen() {
   const { user, token, refreshUser } = useAuth();
@@ -14,14 +16,22 @@ export default function SubscriptionScreen() {
   const [loading, setLoading] = useState('');
   const [promoLoading, setPromoLoading] = useState(false);
 
-  const handleActivate = async (plan: string) => {
+  const handleStripeCheckout = async (plan: string) => {
     setLoading(plan);
     try {
-      const data = await apiPost('/subscription/activate', { plan }, token);
-      await refreshUser();
-      Alert.alert('مبروك!', data.message || 'تم تفعيل الاشتراك', [{ text: 'حسناً' }]);
+      const originUrl = Platform.OS === 'web'
+        ? window.location.origin
+        : API_URL || '';
+      const data = await apiPost('/payments/checkout', { plan, originUrl }, token);
+      if (data.url) {
+        if (Platform.OS === 'web') {
+          window.location.href = data.url;
+        } else {
+          await Linking.openURL(data.url);
+        }
+      }
     } catch (e: any) {
-      Alert.alert('خطأ', e.message || 'فشل تفعيل الاشتراك');
+      Alert.alert('خطأ', e.message || 'فشل بدء عملية الدفع');
     } finally {
       setLoading('');
     }
@@ -70,7 +80,7 @@ export default function SubscriptionScreen() {
 
         <Text style={styles.sectionTitle}>اختر خطتك</Text>
 
-        <TouchableOpacity testID="monthly-plan-btn" style={styles.planCard} onPress={() => handleActivate('monthly')} disabled={!!loading}>
+        <TouchableOpacity testID="monthly-plan-btn" style={styles.planCard} onPress={() => handleStripeCheckout('monthly')} disabled={!!loading}>
           <View style={styles.planHeader}>
             <View style={styles.planBadge}><Text style={styles.planBadgeText}>شهري</Text></View>
             <View>
@@ -83,10 +93,14 @@ export default function SubscriptionScreen() {
             <View style={styles.featureRow}><Ionicons name="checkmark-circle" size={18} color={Colors.success} /><Text style={styles.featureText}>بدء محادثات غير محدود</Text></View>
             <View style={styles.featureRow}><Ionicons name="checkmark-circle" size={18} color={Colors.success} /><Text style={styles.featureText}>أولوية الظهور في جدار الصمت</Text></View>
           </View>
+          <View style={styles.stripeBtnRow}>
+            <Ionicons name="card-outline" size={18} color="#FFF" />
+            <Text style={styles.stripeBtnText}>ادفع عبر Stripe</Text>
+          </View>
           {loading === 'monthly' && <ActivityIndicator color={Colors.primary} style={{ marginTop: 8 }} />}
         </TouchableOpacity>
 
-        <TouchableOpacity testID="annual-plan-btn" style={[styles.planCard, styles.planCardHighlight]} onPress={() => handleActivate('annual')} disabled={!!loading}>
+        <TouchableOpacity testID="annual-plan-btn" style={[styles.planCard, styles.planCardHighlight]} onPress={() => handleStripeCheckout('annual')} disabled={!!loading}>
           <View style={styles.saveBadge}><Text style={styles.saveBadgeText}>وفر 59%</Text></View>
           <View style={styles.planHeader}>
             <View style={[styles.planBadge, { backgroundColor: Colors.secondary }]}><Text style={styles.planBadgeText}>سنوي</Text></View>
@@ -98,6 +112,10 @@ export default function SubscriptionScreen() {
           <View style={styles.planFeatures}>
             <View style={styles.featureRow}><Ionicons name="checkmark-circle" size={18} color={Colors.success} /><Text style={styles.featureText}>جميع مميزات الخطة الشهرية</Text></View>
             <View style={styles.featureRow}><Ionicons name="checkmark-circle" size={18} color={Colors.success} /><Text style={styles.featureText}>توفير أكثر من النصف</Text></View>
+          </View>
+          <View style={[styles.stripeBtnRow, { backgroundColor: Colors.secondary }]}>
+            <Ionicons name="card-outline" size={18} color="#FFF" />
+            <Text style={styles.stripeBtnText}>ادفع عبر Stripe</Text>
           </View>
           {loading === 'annual' && <ActivityIndicator color={Colors.secondary} style={{ marginTop: 8 }} />}
         </TouchableOpacity>
@@ -152,4 +170,6 @@ const styles = StyleSheet.create({
   promoInput: { flex: 1, backgroundColor: Colors.surface, borderRadius: 14, borderWidth: 1, borderColor: Colors.border, paddingHorizontal: 16, height: 50, fontSize: 15, color: Colors.text, writingDirection: 'rtl', textAlign: 'right' },
   promoBtn: { backgroundColor: Colors.secondary, borderRadius: 14, paddingHorizontal: 24, height: 50, alignItems: 'center', justifyContent: 'center' },
   promoBtnText: { fontSize: 15, fontWeight: '700', color: '#FFF' },
+  stripeBtnRow: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primary, borderRadius: 12, paddingVertical: 12, marginTop: 16, gap: 8 },
+  stripeBtnText: { fontSize: 15, fontWeight: '700', color: '#FFF' },
 });

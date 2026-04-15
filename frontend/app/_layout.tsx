@@ -17,6 +17,7 @@ export default function RootLayout() {
         <Stack.Screen name="add-service" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
         <Stack.Screen name="chat/[id]" />
         <Stack.Screen name="subscription" />
+        <Stack.Screen name="payment-success" />
         <Stack.Screen name="referral" />
       </Stack>
     </AuthProvider>

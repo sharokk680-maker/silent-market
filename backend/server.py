@@ -17,6 +17,7 @@ import secrets
 import string
 import bcrypt
 import jwt
+from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionResponse, CheckoutStatusResponse, CheckoutSessionRequest
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -181,7 +182,164 @@ class SubReq(BaseModel):
     plan: str
 
 
-# ==================== AUTH ====================
+class CheckoutReq(BaseModel):
+    plan: str  # "monthly" or "annual"
+    originUrl: str
+
+
+# ==================== SUBSCRIPTION PLANS (FIXED ON BACKEND) ====================
+SUBSCRIPTION_PLANS = {
+    "monthly": {"name": "اشتراك شهري", "amount": 9.99, "currency": "mad", "days": 30},
+    "annual": {"name": "اشتراك سنوي", "amount": 49.00, "currency": "mad", "days": 365},
+}
+
+
+# ==================== STRIPE PAYMENT ENDPOINTS ====================
+
+@api_router.post("/payments/checkout")
+async def create_checkout(req: CheckoutReq, request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    if req.plan not in SUBSCRIPTION_PLANS:
+        raise HTTPException(status_code=400, detail="خطة غير صالحة")
+
+    plan = SUBSCRIPTION_PLANS[req.plan]
+    stripe_api_key = os.environ.get("STRIPE_API_KEY")
+    if not stripe_api_key:
+        raise HTTPException(status_code=500, detail="Stripe غير مُعد")
+
+    host_url = str(request.base_url).rstrip("/")
+    webhook_url = f"{host_url}/api/webhook/stripe"
+    stripe_checkout = StripeCheckout(api_key=stripe_api_key, webhook_url=webhook_url)
+
+    origin = req.originUrl.rstrip("/")
+    success_url = f"{origin}/payment-success?session_id={{CHECKOUT_SESSION_ID}}"
+    cancel_url = f"{origin}/subscription"
+
+    metadata = {
+        "user_id": uid,
+        "user_email": user.get("email", ""),
+        "plan": req.plan,
+        "plan_name": plan["name"],
+        "days": str(plan["days"]),
+    }
+
+    checkout_req = CheckoutSessionRequest(
+        amount=float(plan["amount"]),
+        currency=plan["currency"],
+        success_url=success_url,
+        cancel_url=cancel_url,
+        metadata=metadata,
+    )
+
+    session: CheckoutSessionResponse = await stripe_checkout.create_checkout_session(checkout_req)
+
+    # Create payment transaction record
+    await db.payment_transactions.insert_one({
+        "session_id": session.session_id,
+        "user_id": uid,
+        "user_email": user.get("email", ""),
+        "plan": req.plan,
+        "amount": plan["amount"],
+        "currency": plan["currency"],
+        "days": plan["days"],
+        "payment_status": "initiated",
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc),
+        "updated_at": datetime.now(timezone.utc),
+    })
+
+    return {"url": session.url, "session_id": session.session_id}
+
+
+@api_router.get("/payments/status/{session_id}")
+async def check_payment_status(session_id: str, request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    # Find the transaction
+    txn = await db.payment_transactions.find_one({"session_id": session_id, "user_id": uid})
+    if not txn:
+        raise HTTPException(status_code=404, detail="معاملة غير موجودة")
+
+    # If already processed, return cached status
+    if txn.get("payment_status") == "paid":
+        return {"status": "complete", "payment_status": "paid", "message": "تم الدفع بنجاح"}
+
+    stripe_api_key = os.environ.get("STRIPE_API_KEY")
+    host_url = str(request.base_url).rstrip("/")
+    webhook_url = f"{host_url}/api/webhook/stripe"
+    stripe_checkout = StripeCheckout(api_key=stripe_api_key, webhook_url=webhook_url)
+
+    try:
+        status: CheckoutStatusResponse = await stripe_checkout.get_checkout_status(session_id)
+    except Exception as e:
+        logger.error(f"Stripe status check failed: {e}")
+        return {"status": txn.get("status", "pending"), "payment_status": txn.get("payment_status", "initiated")}
+
+    # Update transaction
+    await db.payment_transactions.update_one(
+        {"session_id": session_id},
+        {"$set": {"payment_status": status.payment_status, "status": status.status, "updated_at": datetime.now(timezone.utc)}}
+    )
+
+    # If paid, activate premium (only if not already activated for this session)
+    if status.payment_status == "paid" and txn.get("payment_status") != "paid":
+        days = txn.get("days", 30)
+        exp = datetime.now(timezone.utc) + timedelta(days=days)
+        current_expiry = make_aware(user.get("premiumExpiryDate"))
+        if current_expiry and current_expiry > datetime.now(timezone.utc):
+            exp = current_expiry + timedelta(days=days)
+
+        await db.users.update_one({"_id": user["_id"]}, {"$set": {"isPremium": True, "premiumExpiryDate": exp}})
+        await db.payment_transactions.update_one(
+            {"session_id": session_id},
+            {"$set": {"premium_activated": True, "updated_at": datetime.now(timezone.utc)}}
+        )
+
+    return {
+        "status": status.status,
+        "payment_status": status.payment_status,
+        "message": "تم الدفع بنجاح" if status.payment_status == "paid" else "جاري المعالجة",
+    }
+
+
+@app.post("/api/webhook/stripe")
+async def stripe_webhook(request: Request):
+    body = await request.body()
+    sig = request.headers.get("Stripe-Signature", "")
+
+    stripe_api_key = os.environ.get("STRIPE_API_KEY")
+    host_url = str(request.base_url).rstrip("/")
+    webhook_url = f"{host_url}/api/webhook/stripe"
+    stripe_checkout = StripeCheckout(api_key=stripe_api_key, webhook_url=webhook_url)
+
+    try:
+        webhook_response = await stripe_checkout.handle_webhook(body, sig)
+        logger.info(f"Webhook event: {webhook_response.event_type}, session: {webhook_response.session_id}")
+
+        if webhook_response.payment_status == "paid":
+            txn = await db.payment_transactions.find_one({"session_id": webhook_response.session_id})
+            if txn and txn.get("payment_status") != "paid":
+                await db.payment_transactions.update_one(
+                    {"session_id": webhook_response.session_id},
+                    {"$set": {"payment_status": "paid", "status": "complete", "updated_at": datetime.now(timezone.utc)}}
+                )
+                # Activate premium
+                days = txn.get("days", 30)
+                user = await db.users.find_one({"_id": ObjectId(txn["user_id"])})
+                if user:
+                    exp = datetime.now(timezone.utc) + timedelta(days=days)
+                    current_expiry = make_aware(user.get("premiumExpiryDate"))
+                    if current_expiry and current_expiry > datetime.now(timezone.utc):
+                        exp = current_expiry + timedelta(days=days)
+                    await db.users.update_one({"_id": user["_id"]}, {"$set": {"isPremium": True, "premiumExpiryDate": exp}})
+
+        return {"status": "ok"}
+    except Exception as e:
+        logger.error(f"Webhook error: {e}")
+        return {"status": "error"}
 
 @api_router.post("/auth/register")
 async def register(req: RegisterReq):
