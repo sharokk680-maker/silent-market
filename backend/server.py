@@ -342,12 +342,19 @@ async def conversations(request: Request):
     ]
     convs = await db.messages.aggregate(pipeline).to_list(100)
 
-    result = []
+    # Batch fetch all partner users to avoid N+1 queries
+    partner_ids = []
     for c in convs:
         try:
-            partner = await db.users.find_one({"_id": ObjectId(c["_id"])})
+            partner_ids.append(ObjectId(c["_id"]))
         except Exception:
-            continue
+            pass
+    partners = await db.users.find({"_id": {"$in": partner_ids}}).to_list(100) if partner_ids else []
+    partner_map = {str(u["_id"]): u for u in partners}
+
+    result = []
+    for c in convs:
+        partner = partner_map.get(c["_id"])
         if partner:
             ts = c.get("lastTimestamp")
             result.append({
@@ -510,19 +517,26 @@ async def referral_info(request: Request):
     uid = str(user["_id"])
     refs = await db.referrals.find({"referrerUserId": uid}).to_list(100)
 
-    referred = []
+    # Batch fetch all referred users to avoid N+1 queries
+    ref_user_ids = []
     for r in refs:
         try:
-            u = await db.users.find_one({"_id": ObjectId(r["referredUserId"])})
-            if u:
-                d = r.get("date")
-                referred.append({
-                    "name": u.get("name", ""),
-                    "date": d.isoformat() if isinstance(d, datetime) else d,
-                    "isRewarded": r.get("isRewarded", False),
-                })
+            ref_user_ids.append(ObjectId(r["referredUserId"]))
         except Exception:
             pass
+    ref_users = await db.users.find({"_id": {"$in": ref_user_ids}}).to_list(100) if ref_user_ids else []
+    ref_user_map = {str(u["_id"]): u for u in ref_users}
+
+    referred = []
+    for r in refs:
+        u = ref_user_map.get(r["referredUserId"])
+        if u:
+            d = r.get("date")
+            referred.append({
+                "name": u.get("name", ""),
+                "date": d.isoformat() if isinstance(d, datetime) else d,
+                "isRewarded": r.get("isRewarded", False),
+            })
 
     total = len(refs)
     pending = sum(1 for r in refs if not r.get("isRewarded"))
