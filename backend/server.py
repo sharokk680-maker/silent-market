@@ -29,7 +29,7 @@ db = client[os.environ.get('DB_NAME', 'souq_soot')]
 JWT_SECRET = os.environ.get('JWT_SECRET', 'fallback_secret')
 JWT_ALGORITHM = "HS256"
 
-app = FastAPI(title="Souq Soot API")
+app = FastAPI(title="Silent Market API")
 api_router = APIRouter(prefix="/api")
 
 
@@ -755,7 +755,7 @@ async def startup():
             ]
             await db.services.insert_many(samples)
 
-    logger.info("Souq Soot API started successfully!")
+    logger.info("Silent Market API started successfully!")
 
     os.makedirs("/app/memory", exist_ok=True)
     with open("/app/memory/test_credentials.md", "w") as f:

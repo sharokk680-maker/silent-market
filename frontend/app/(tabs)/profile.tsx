@@ -71,7 +71,7 @@ export default function ProfileScreen() {
           <Text style={styles.logoutText}>تسجيل الخروج</Text>
         </TouchableOpacity>
 
-        <Text style={styles.version}>Souq Soot v1.0.0</Text>
+        <Text style={styles.version}>Silent Market v1.0.0</Text>
       </ScrollView>
     </SafeAreaView>
   );

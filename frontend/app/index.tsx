@@ -21,7 +21,7 @@ export default function Index() {
   return (
     <View style={styles.container} testID="splash-screen">
       <Text style={styles.title}>السوق الصامت</Text>
-      <Text style={styles.subtitle}>Souq Soot</Text>
+      <Text style={styles.subtitle}>Silent Market</Text>
       <ActivityIndicator size="large" color={Colors.primary} style={styles.loader} />
     </View>
   );

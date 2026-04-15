@@ -41,7 +41,7 @@ export default function LoginScreen() {
               <Ionicons name="storefront" size={48} color={Colors.surface} />
             </View>
             <Text style={styles.appName}>السوق الصامت</Text>
-            <Text style={styles.appNameEn}>Souq Soot</Text>
+            <Text style={styles.appNameEn}>Silent Market</Text>
             <Text style={styles.tagline}>خدمات الجيران بهدوء</Text>
           </View>
 

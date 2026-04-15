@@ -40,7 +40,7 @@ export default function ReferralScreen() {
     if (!info) return;
     try {
       await Share.share({
-        message: `انضم إلى السوق الصامت - Souq Soot!\nاستخدم كود الإحالة: ${info.referralCode}\nخدمات الجيران بهدوء 🌿`,
+        message: `انضم إلى السوق الصامت - Silent Market!\nاستخدم كود الإحالة: ${info.referralCode}\nخدمات الجيران بهدوء 🌿`,
       });
     } catch (e) {
       console.log('Share failed:', e);
