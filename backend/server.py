@@ -1,75 +1,608 @@
-from fastapi import FastAPI, APIRouter
 from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
 from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
-import uuid
-from datetime import datetime
-
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
+from fastapi import FastAPI, APIRouter, HTTPException, Request
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+from bson import ObjectId
+from pydantic import BaseModel
+from typing import Optional
+from datetime import datetime, timezone, timedelta
+import os
+import logging
+import secrets
+import string
+import bcrypt
+import jwt
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
+
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+db = client[os.environ.get('DB_NAME', 'souq_soot')]
 
-# Create the main app without a prefix
-app = FastAPI()
+JWT_SECRET = os.environ.get('JWT_SECRET', 'fallback_secret')
+JWT_ALGORITHM = "HS256"
 
-# Create a router with the /api prefix
+app = FastAPI(title="Souq Soot API")
 api_router = APIRouter(prefix="/api")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+# ==================== HELPERS ====================
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
+def verify_password(plain: str, hashed: str) -> bool:
+    return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
 
-# Include the router in the main app
+def create_token(user_id: str, email: str) -> str:
+    payload = {
+        "sub": user_id, "email": email,
+        "exp": datetime.now(timezone.utc) + timedelta(days=7),
+        "type": "access"
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def gen_referral() -> str:
+    chars = string.ascii_uppercase + string.digits
+    return "SS" + "".join(secrets.choice(chars) for _ in range(6))
+
+
+def serialize_user(u: dict) -> dict:
+    expiry = u.get("premiumExpiryDate")
+    created = u.get("createdAt")
+    return {
+        "id": str(u["_id"]),
+        "name": u.get("name", ""),
+        "email": u.get("email", ""),
+        "phone": u.get("phone", ""),
+        "city": u.get("city", ""),
+        "neighborhood": u.get("neighborhood", ""),
+        "isPremium": u.get("isPremium", False),
+        "premiumExpiryDate": expiry.isoformat() if isinstance(expiry, datetime) else expiry,
+        "referralCode": u.get("referralCode", ""),
+        "profileImage": u.get("profileImage", ""),
+        "role": u.get("role", "user"),
+        "createdAt": created.isoformat() if isinstance(created, datetime) else created,
+    }
+
+
+def serialize_service(s: dict) -> dict:
+    created = s.get("createdAt")
+    return {
+        "id": str(s["_id"]),
+        "userId": s.get("userId", ""),
+        "userName": s.get("userName", ""),
+        "title": s.get("title", ""),
+        "description": s.get("description", ""),
+        "price": s.get("price"),
+        "image": s.get("image", ""),
+        "city": s.get("city", ""),
+        "neighborhood": s.get("neighborhood", ""),
+        "createdAt": created.isoformat() if isinstance(created, datetime) else created,
+        "status": s.get("status", "active"),
+        "isPremiumUser": s.get("isPremiumUser", False),
+    }
+
+
+def make_aware(dt):
+    """Ensure datetime is timezone-aware UTC."""
+    if dt is None:
+        return None
+    if not isinstance(dt, datetime):
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def is_premium_expired(user: dict) -> bool:
+    """Check if premium has expired."""
+    if not user.get("isPremium"):
+        return False
+    expiry = make_aware(user.get("premiumExpiryDate"))
+    if expiry is None:
+        return False
+    return expiry < datetime.now(timezone.utc)
+
+
+async def get_current_user(request: Request) -> dict:
+    auth = request.headers.get("Authorization", "")
+    token = auth[7:] if auth.startswith("Bearer ") else None
+    if not token:
+        raise HTTPException(status_code=401, detail="غير مصرح")
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        if payload.get("type") != "access":
+            raise HTTPException(status_code=401, detail="رمز غير صالح")
+        user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
+        if not user:
+            raise HTTPException(status_code=401, detail="المستخدم غير موجود")
+        if is_premium_expired(user):
+            await db.users.update_one({"_id": user["_id"]}, {"$set": {"isPremium": False}})
+            user["isPremium"] = False
+        return user
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="انتهت صلاحية الرمز")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="رمز غير صالح")
+
+
+# ==================== MODELS ====================
+
+class RegisterReq(BaseModel):
+    name: str
+    email: str
+    password: str
+    phone: str = ""
+    city: str
+    neighborhood: str
+    referralCode: str = ""
+
+
+class LoginReq(BaseModel):
+    email: str
+    password: str
+
+
+class ServiceCreateReq(BaseModel):
+    title: str
+    description: str
+    price: Optional[float] = None
+    image: Optional[str] = None
+
+
+class MessageReq(BaseModel):
+    toUserId: str
+    text: str
+
+
+class ProfileReq(BaseModel):
+    name: Optional[str] = None
+    phone: Optional[str] = None
+    city: Optional[str] = None
+    neighborhood: Optional[str] = None
+    profileImage: Optional[str] = None
+
+
+class PromoReq(BaseModel):
+    code: str
+
+
+class SubReq(BaseModel):
+    plan: str
+
+
+# ==================== AUTH ====================
+
+@api_router.post("/auth/register")
+async def register(req: RegisterReq):
+    email = req.email.lower().strip()
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(status_code=400, detail="البريد الإلكتروني مسجل بالفعل")
+
+    ref = gen_referral()
+    while await db.users.find_one({"referralCode": ref}):
+        ref = gen_referral()
+
+    doc = {
+        "name": req.name, "email": email,
+        "password_hash": hash_password(req.password),
+        "phone": req.phone, "city": req.city, "neighborhood": req.neighborhood,
+        "isPremium": False, "premiumExpiryDate": None,
+        "referralCode": ref, "profileImage": "", "role": "user",
+        "createdAt": datetime.now(timezone.utc),
+    }
+    result = await db.users.insert_one(doc)
+    uid = str(result.inserted_id)
+    doc["_id"] = result.inserted_id
+
+    if req.referralCode:
+        referrer = await db.users.find_one({"referralCode": req.referralCode.upper().strip()})
+        if referrer:
+            await db.referrals.insert_one({
+                "referrerUserId": str(referrer["_id"]),
+                "referredUserId": uid,
+                "date": datetime.now(timezone.utc),
+                "isRewarded": False,
+            })
+            count = await db.referrals.count_documents({"referrerUserId": str(referrer["_id"]), "isRewarded": False})
+            if count >= 3:
+                exp = datetime.now(timezone.utc) + timedelta(days=30)
+                referrer_expiry = make_aware(referrer.get("premiumExpiryDate"))
+                if referrer_expiry and referrer_expiry > datetime.now(timezone.utc):
+                    exp = referrer_expiry + timedelta(days=30)
+                await db.users.update_one({"_id": referrer["_id"]}, {"$set": {"isPremium": True, "premiumExpiryDate": exp}})
+                await db.referrals.update_many({"referrerUserId": str(referrer["_id"]), "isRewarded": False}, {"$set": {"isRewarded": True}})
+                new_exp = datetime.now(timezone.utc) + timedelta(days=30)
+                await db.users.update_one({"_id": result.inserted_id}, {"$set": {"isPremium": True, "premiumExpiryDate": new_exp}})
+                doc["isPremium"] = True
+                doc["premiumExpiryDate"] = new_exp
+
+    return {"token": create_token(uid, email), "user": serialize_user(doc)}
+
+
+@api_router.post("/auth/login")
+async def login(req: LoginReq):
+    email = req.email.lower().strip()
+    attempt = await db.login_attempts.find_one({"identifier": email})
+    if attempt and isinstance(attempt.get("locked_until"), datetime) and attempt["locked_until"] > datetime.now(timezone.utc):
+        raise HTTPException(status_code=429, detail="تم تجاوز عدد المحاولات. حاول بعد 15 دقيقة")
+
+    user = await db.users.find_one({"email": email})
+    if not user or not verify_password(req.password, user["password_hash"]):
+        if attempt:
+            n = attempt.get("attempts", 0) + 1
+            upd = {"attempts": n, "last_attempt": datetime.now(timezone.utc)}
+            if n >= 5:
+                upd["locked_until"] = datetime.now(timezone.utc) + timedelta(minutes=15)
+            await db.login_attempts.update_one({"identifier": email}, {"$set": upd})
+        else:
+            await db.login_attempts.insert_one({"identifier": email, "attempts": 1, "last_attempt": datetime.now(timezone.utc)})
+        raise HTTPException(status_code=401, detail="بريد إلكتروني أو كلمة مرور غير صحيحة")
+
+    await db.login_attempts.delete_many({"identifier": email})
+
+    if is_premium_expired(user):
+        await db.users.update_one({"_id": user["_id"]}, {"$set": {"isPremium": False}})
+        user["isPremium"] = False
+
+    return {"token": create_token(str(user["_id"]), email), "user": serialize_user(user)}
+
+
+@api_router.get("/auth/me")
+async def me(request: Request):
+    user = await get_current_user(request)
+    return {"user": serialize_user(user)}
+
+
+@api_router.post("/auth/logout")
+async def logout():
+    return {"message": "تم تسجيل الخروج"}
+
+
+# ==================== SERVICES ====================
+
+@api_router.get("/services")
+async def list_services(request: Request, city: str = "", neighborhood: str = "", mine: str = "", page: int = 1, limit: int = 20):
+    query = {"status": "active"}
+    if mine == "true":
+        user = await get_current_user(request)
+        query = {"userId": str(user["_id"])}
+    if city:
+        query["city"] = city
+    if neighborhood:
+        query["neighborhood"] = neighborhood
+
+    skip = (page - 1) * limit
+    services = await db.services.find(query).sort([("isPremiumUser", -1), ("createdAt", -1)]).skip(skip).limit(limit).to_list(limit)
+    total = await db.services.count_documents(query)
+
+    return {"services": [serialize_service(s) for s in services], "total": total, "page": page}
+
+
+@api_router.post("/services")
+async def create_service(req: ServiceCreateReq, request: Request):
+    user = await get_current_user(request)
+    if not user.get("isPremium") and user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="يجب الاشتراك في Premium لنشر الخدمات")
+
+    doc = {
+        "userId": str(user["_id"]), "userName": user.get("name", ""),
+        "title": req.title, "description": req.description,
+        "price": req.price, "image": req.image or "",
+        "city": user.get("city", ""), "neighborhood": user.get("neighborhood", ""),
+        "createdAt": datetime.now(timezone.utc),
+        "status": "active", "isPremiumUser": user.get("isPremium", False),
+    }
+    result = await db.services.insert_one(doc)
+    doc["_id"] = result.inserted_id
+    return {"service": serialize_service(doc)}
+
+
+@api_router.delete("/services/{service_id}")
+async def delete_service(service_id: str, request: Request):
+    user = await get_current_user(request)
+    try:
+        service = await db.services.find_one({"_id": ObjectId(service_id)})
+    except Exception:
+        raise HTTPException(status_code=404, detail="خدمة غير موجودة")
+    if not service:
+        raise HTTPException(status_code=404, detail="خدمة غير موجودة")
+    if service["userId"] != str(user["_id"]) and user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="غير مصرح بحذف هذه الخدمة")
+    await db.services.delete_one({"_id": ObjectId(service_id)})
+    return {"message": "تم حذف الخدمة"}
+
+
+# ==================== MESSAGES ====================
+
+@api_router.get("/conversations")
+async def conversations(request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    pipeline = [
+        {"$match": {"$or": [{"fromUserId": uid}, {"toUserId": uid}]}},
+        {"$sort": {"timestamp": -1}},
+        {"$group": {
+            "_id": {"$cond": [{"$eq": ["$fromUserId", uid]}, "$toUserId", "$fromUserId"]},
+            "lastMessage": {"$first": "$text"},
+            "lastTimestamp": {"$first": "$timestamp"},
+            "unreadCount": {"$sum": {"$cond": [{"$and": [{"$eq": ["$toUserId", uid]}, {"$eq": ["$isRead", False]}]}, 1, 0]}},
+        }},
+    ]
+    convs = await db.messages.aggregate(pipeline).to_list(100)
+
+    result = []
+    for c in convs:
+        try:
+            partner = await db.users.find_one({"_id": ObjectId(c["_id"])})
+        except Exception:
+            continue
+        if partner:
+            ts = c.get("lastTimestamp")
+            result.append({
+                "userId": c["_id"],
+                "userName": partner.get("name", ""),
+                "profileImage": partner.get("profileImage", ""),
+                "lastMessage": c.get("lastMessage", ""),
+                "lastTimestamp": ts.isoformat() if isinstance(ts, datetime) else ts,
+                "unreadCount": c.get("unreadCount", 0),
+            })
+
+    result.sort(key=lambda x: x.get("lastTimestamp") or "", reverse=True)
+    return {"conversations": result}
+
+
+@api_router.get("/messages/{partner_id}")
+async def get_messages(partner_id: str, request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    msgs = await db.messages.find({
+        "$or": [
+            {"fromUserId": uid, "toUserId": partner_id},
+            {"fromUserId": partner_id, "toUserId": uid},
+        ]
+    }).sort("timestamp", 1).to_list(200)
+
+    await db.messages.update_many(
+        {"fromUserId": partner_id, "toUserId": uid, "isRead": False},
+        {"$set": {"isRead": True}}
+    )
+
+    result = []
+    for m in msgs:
+        ts = m.get("timestamp")
+        result.append({
+            "id": str(m["_id"]),
+            "fromUserId": m["fromUserId"], "toUserId": m["toUserId"],
+            "text": m["text"],
+            "timestamp": ts.isoformat() if isinstance(ts, datetime) else ts,
+            "isRead": m.get("isRead", False),
+        })
+    return {"messages": result}
+
+
+@api_router.post("/messages")
+async def send_message(req: MessageReq, request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    if not user.get("isPremium") and user.get("role") != "admin":
+        existing = await db.messages.find_one({"fromUserId": req.toUserId, "toUserId": uid})
+        if not existing:
+            raise HTTPException(status_code=403, detail="يجب الاشتراك في Premium لبدء محادثة جديدة")
+
+    doc = {
+        "fromUserId": uid, "toUserId": req.toUserId,
+        "text": req.text,
+        "timestamp": datetime.now(timezone.utc),
+        "isRead": False,
+    }
+    result = await db.messages.insert_one(doc)
+
+    return {"message": {
+        "id": str(result.inserted_id),
+        "fromUserId": uid, "toUserId": req.toUserId,
+        "text": req.text,
+        "timestamp": doc["timestamp"].isoformat(),
+        "isRead": False,
+    }}
+
+
+# ==================== PROFILE ====================
+
+@api_router.get("/profile/{user_id}")
+async def get_profile(user_id: str):
+    try:
+        user = await db.users.find_one({"_id": ObjectId(user_id)})
+    except Exception:
+        raise HTTPException(status_code=404, detail="معرف غير صالح")
+    if not user:
+        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    return {"user": serialize_user(user)}
+
+
+@api_router.put("/profile")
+async def update_profile(req: ProfileReq, request: Request):
+    user = await get_current_user(request)
+    upd = {}
+    if req.name is not None:
+        upd["name"] = req.name
+    if req.phone is not None:
+        upd["phone"] = req.phone
+    if req.city is not None:
+        upd["city"] = req.city
+    if req.neighborhood is not None:
+        upd["neighborhood"] = req.neighborhood
+    if req.profileImage is not None:
+        upd["profileImage"] = req.profileImage
+
+    if upd:
+        await db.users.update_one({"_id": user["_id"]}, {"$set": upd})
+    updated = await db.users.find_one({"_id": user["_id"]})
+    return {"user": serialize_user(updated)}
+
+
+# ==================== SUBSCRIPTIONS ====================
+
+@api_router.post("/subscription/activate")
+async def activate_sub(req: SubReq, request: Request):
+    user = await get_current_user(request)
+    days = 30 if req.plan == "monthly" else 365 if req.plan == "annual" else 0
+    if not days:
+        raise HTTPException(status_code=400, detail="خطة غير صالحة")
+
+    exp = datetime.now(timezone.utc) + timedelta(days=days)
+    current_expiry = make_aware(user.get("premiumExpiryDate"))
+    if current_expiry and current_expiry > datetime.now(timezone.utc):
+        exp = current_expiry + timedelta(days=days)
+
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"isPremium": True, "premiumExpiryDate": exp}})
+    updated = await db.users.find_one({"_id": user["_id"]})
+    return {"user": serialize_user(updated), "message": "تم تفعيل الاشتراك بنجاح"}
+
+
+@api_router.post("/subscription/promo")
+async def apply_promo(req: PromoReq, request: Request):
+    user = await get_current_user(request)
+    code = req.code.upper().strip()
+
+    promo = await db.promo_codes.find_one({"code": code, "isActive": True})
+    if not promo:
+        raise HTTPException(status_code=404, detail="كود غير صالح")
+    if promo.get("maxUses") and promo.get("usedCount", 0) >= promo["maxUses"]:
+        raise HTTPException(status_code=400, detail="تم استنفاد هذا الكود")
+
+    used = await db.promo_usage.find_one({"userId": str(user["_id"]), "code": code})
+    if used:
+        raise HTTPException(status_code=400, detail="لقد استخدمت هذا الكود من قبل")
+
+    days = promo.get("premiumDays", 30)
+    exp = datetime.now(timezone.utc) + timedelta(days=days)
+    current_expiry = make_aware(user.get("premiumExpiryDate"))
+    if current_expiry and current_expiry > datetime.now(timezone.utc):
+        exp = current_expiry + timedelta(days=days)
+
+    await db.users.update_one({"_id": user["_id"]}, {"$set": {"isPremium": True, "premiumExpiryDate": exp}})
+    await db.promo_codes.update_one({"_id": promo["_id"]}, {"$inc": {"usedCount": 1}})
+    await db.promo_usage.insert_one({"userId": str(user["_id"]), "code": code, "date": datetime.now(timezone.utc)})
+
+    updated = await db.users.find_one({"_id": user["_id"]})
+    return {"user": serialize_user(updated), "message": f"تم تفعيل الكود! حصلت على {days} يوم Premium"}
+
+
+# ==================== REFERRALS ====================
+
+@api_router.get("/referral")
+async def referral_info(request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+    refs = await db.referrals.find({"referrerUserId": uid}).to_list(100)
+
+    referred = []
+    for r in refs:
+        try:
+            u = await db.users.find_one({"_id": ObjectId(r["referredUserId"])})
+            if u:
+                d = r.get("date")
+                referred.append({
+                    "name": u.get("name", ""),
+                    "date": d.isoformat() if isinstance(d, datetime) else d,
+                    "isRewarded": r.get("isRewarded", False),
+                })
+        except Exception:
+            pass
+
+    total = len(refs)
+    pending = sum(1 for r in refs if not r.get("isRewarded"))
+
+    return {
+        "referralCode": user.get("referralCode", ""),
+        "totalReferrals": total,
+        "pendingReferrals": pending,
+        "referredUsers": referred,
+        "needMore": max(0, 3 - (pending % 3)) if pending % 3 != 0 else (0 if pending > 0 else 3),
+    }
+
+
+# ==================== STARTUP ====================
+
+@app.on_event("startup")
+async def startup():
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("referralCode", unique=True)
+    await db.services.create_index([("city", 1), ("neighborhood", 1)])
+    await db.services.create_index("createdAt")
+    await db.messages.create_index([("fromUserId", 1), ("toUserId", 1)])
+    await db.messages.create_index("timestamp")
+    await db.login_attempts.create_index("identifier")
+
+    admin_email = os.environ.get("ADMIN_EMAIL", "admin@souqsoot.com")
+    admin_pw = os.environ.get("ADMIN_PASSWORD", "Admin123!")
+    existing = await db.users.find_one({"email": admin_email})
+    if not existing:
+        await db.users.insert_one({
+            "name": "المشرف", "email": admin_email,
+            "password_hash": hash_password(admin_pw),
+            "phone": "", "city": "الدار البيضاء", "neighborhood": "المعاريف",
+            "isPremium": True,
+            "premiumExpiryDate": datetime.now(timezone.utc) + timedelta(days=3650),
+            "referralCode": "SSADMIN1", "profileImage": "", "role": "admin",
+            "createdAt": datetime.now(timezone.utc),
+        })
+    elif not verify_password(admin_pw, existing["password_hash"]):
+        await db.users.update_one({"email": admin_email}, {"$set": {"password_hash": hash_password(admin_pw)}})
+
+    if not await db.promo_codes.find_one({"code": "LAUNCH500"}):
+        await db.promo_codes.insert_one({
+            "code": "LAUNCH500", "usedCount": 0, "maxUses": 500,
+            "premiumDays": 30, "isActive": True,
+        })
+
+    if await db.services.count_documents({}) == 0:
+        admin = await db.users.find_one({"email": admin_email})
+        if admin:
+            aid = str(admin["_id"])
+            samples = [
+                {"userId": aid, "userName": "المشرف", "title": "كهربائي منازل محترف", "description": "خدمات كهربائية شاملة للمنازل والمكاتب. إصلاح الأعطال وتركيب جديد.", "price": 150, "image": "", "city": "الدار البيضاء", "neighborhood": "المعاريف", "createdAt": datetime.now(timezone.utc), "status": "active", "isPremiumUser": True},
+                {"userId": aid, "userName": "المشرف", "title": "سباك متخصص", "description": "إصلاح تسربات المياه وتركيب الأنابيب. خدمة سريعة وموثوقة.", "price": 200, "image": "", "city": "الدار البيضاء", "neighborhood": "عين السبع", "createdAt": datetime.now(timezone.utc) - timedelta(hours=2), "status": "active", "isPremiumUser": True},
+                {"userId": aid, "userName": "المشرف", "title": "مدرس خصوصي - رياضيات", "description": "دروس خصوصية في الرياضيات لجميع المستويات. نتائج مضمونة.", "price": 100, "image": "", "city": "الرباط", "neighborhood": "أكدال", "createdAt": datetime.now(timezone.utc) - timedelta(hours=5), "status": "active", "isPremiumUser": True},
+                {"userId": aid, "userName": "المشرف", "title": "مربية أطفال", "description": "مربية ذات خبرة في رعاية الأطفال. متوفرة صباحاً ومساءً.", "price": 80, "image": "", "city": "مراكش", "neighborhood": "جليز", "createdAt": datetime.now(timezone.utc) - timedelta(hours=8), "status": "active", "isPremiumUser": True},
+                {"userId": aid, "userName": "المشرف", "title": "نجار أثاث", "description": "تصنيع وإصلاح الأثاث المنزلي. تصاميم عصرية وتقليدية.", "price": 300, "image": "", "city": "فاس", "neighborhood": "المدينة القديمة", "createdAt": datetime.now(timezone.utc) - timedelta(hours=12), "status": "active", "isPremiumUser": True},
+            ]
+            await db.services.insert_many(samples)
+
+    logger.info("Souq Soot API started successfully!")
+
+    os.makedirs("/app/memory", exist_ok=True)
+    with open("/app/memory/test_credentials.md", "w") as f:
+        f.write(f"# Test Credentials\n\n## Admin\n- Email: {admin_email}\n- Password: {admin_pw}\n- Role: admin\n\n")
+        f.write("## Promo Code\n- Code: LAUNCH500\n- Gives: 30 days Premium\n- Max uses: 500\n\n")
+        f.write("## Auth Endpoints\n- POST /api/auth/register\n- POST /api/auth/login\n- GET /api/auth/me\n- POST /api/auth/logout\n")
+
+
 app.include_router(api_router)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
     allow_origins=["*"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 @app.on_event("shutdown")
-async def shutdown_db_client():
+async def shutdown():
     client.close()
