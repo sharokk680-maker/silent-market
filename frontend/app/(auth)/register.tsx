@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../src/context/AuthContext';
 import { Colors } from '../../src/constants/colors';
-import { CITIES } from '../../src/constants/cities';
+import { REGIONS, getNeighborhoods } from '../../src/constants/cities';
 import { Ionicons } from '@expo/vector-icons';
 
 export default function RegisterScreen() {
@@ -12,18 +12,21 @@ export default function RegisterScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
+  const [selectedRegion, setSelectedRegion] = useState('');
   const [city, setCity] = useState('');
   const [neighborhood, setNeighborhood] = useState('');
   const [referralCode, setReferralCode] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showRegionPicker, setShowRegionPicker] = useState(false);
   const [showCityPicker, setShowCityPicker] = useState(false);
   const [showNeighborhoodPicker, setShowNeighborhoodPicker] = useState(false);
   const { register } = useAuth();
   const router = useRouter();
 
-  const cityData = CITIES.find(c => c.name === city);
-  const neighborhoods = cityData?.neighborhoods || [];
+  const regionData = REGIONS.find(r => r.name === selectedRegion);
+  const regionCities = regionData?.cities || [];
+  const neighborhoods = getNeighborhoods(city);
 
   const handleRegister = async () => {
     if (!name.trim() || !email.trim() || !password.trim() || !city || !neighborhood) {
@@ -108,7 +111,13 @@ export default function RegisterScreen() {
               <TextInput testID="register-phone-input" style={styles.input} placeholder="رقم الهاتف (اختياري)" placeholderTextColor={Colors.textLight} value={phone} onChangeText={setPhone} keyboardType="phone-pad" textAlign="right" writingDirection="rtl" />
             </View>
 
-            <TouchableOpacity testID="city-picker-btn" style={styles.pickerBtn} onPress={() => setShowCityPicker(true)}>
+            <TouchableOpacity testID="region-picker-btn" style={styles.pickerBtn} onPress={() => setShowRegionPicker(true)}>
+              <Ionicons name="map-outline" size={20} color={Colors.textMuted} />
+              <Text style={[styles.pickerBtnText, !selectedRegion && { color: Colors.textLight }]}>{selectedRegion || 'اختر الجهة *'}</Text>
+              <Ionicons name="chevron-down" size={20} color={Colors.textMuted} />
+            </TouchableOpacity>
+
+            <TouchableOpacity testID="city-picker-btn" style={[styles.pickerBtn, !selectedRegion && styles.disabled]} onPress={() => selectedRegion && setShowCityPicker(true)} disabled={!selectedRegion}>
               <Ionicons name="location-outline" size={20} color={Colors.textMuted} />
               <Text style={[styles.pickerBtnText, !city && { color: Colors.textLight }]}>{city || 'اختر المدينة *'}</Text>
               <Ionicons name="chevron-down" size={20} color={Colors.textMuted} />
@@ -135,7 +144,8 @@ export default function RegisterScreen() {
             </TouchableOpacity>
           </View>
 
-          <PickerModal visible={showCityPicker} onClose={() => setShowCityPicker(false)} data={CITIES.map(c => c.name)} onSelect={(c: string) => { setCity(c); setNeighborhood(''); }} title="اختر المدينة" />
+          <PickerModal visible={showRegionPicker} onClose={() => setShowRegionPicker(false)} data={REGIONS.map(r => r.name)} onSelect={(r: string) => { setSelectedRegion(r); setCity(''); setNeighborhood(''); }} title="اختر الجهة" />
+          <PickerModal visible={showCityPicker} onClose={() => setShowCityPicker(false)} data={regionCities.map(c => c.name)} onSelect={(c: string) => { setCity(c); setNeighborhood(''); }} title="اختر المدينة" />
           <PickerModal visible={showNeighborhoodPicker} onClose={() => setShowNeighborhoodPicker(false)} data={neighborhoods} onSelect={setNeighborhood} title="اختر الحي" />
         </ScrollView>
       </KeyboardAvoidingView>

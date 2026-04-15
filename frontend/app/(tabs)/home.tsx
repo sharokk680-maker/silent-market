@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Modal } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator, RefreshControl, Modal, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { Colors } from '../../src/constants/colors';
-import { CITIES } from '../../src/constants/cities';
+import { REGIONS, ALL_CITIES, getNeighborhoods } from '../../src/constants/cities';
 import { apiGet } from '../../src/utils/api';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -24,7 +24,7 @@ export default function HomeScreen() {
   const [selectedNeighborhood, setSelectedNeighborhood] = useState('');
   const [showCityFilter, setShowCityFilter] = useState(false);
 
-  const cityData = CITIES.find(c => c.name === selectedCity);
+  const neighborhoods = getNeighborhoods(selectedCity);
 
   const loadServices = useCallback(async () => {
     try {
@@ -109,11 +109,11 @@ export default function HomeScreen() {
             <Ionicons name="location" size={14} color={selectedCity ? '#FFF' : Colors.primary} />
             <Text style={[styles.filterText, selectedCity && styles.filterTextActive]}>{selectedCity || 'كل المدن'}</Text>
           </TouchableOpacity>
-          {selectedCity && cityData && (
+          {selectedCity && neighborhoods.length > 0 && (
             <TouchableOpacity testID="neighborhood-filter-btn" style={[styles.filterChip, selectedNeighborhood ? styles.filterActive : null]}
               onPress={() => {
-                const idx = cityData.neighborhoods.indexOf(selectedNeighborhood);
-                const next = idx + 1 < cityData.neighborhoods.length ? cityData.neighborhoods[idx + 1] : '';
+                const idx = neighborhoods.indexOf(selectedNeighborhood);
+                const next = idx + 1 < neighborhoods.length ? neighborhoods[idx + 1] : '';
                 setSelectedNeighborhood(next);
               }}>
               <Text style={[styles.filterText, selectedNeighborhood && styles.filterTextActive]}>{selectedNeighborhood || 'كل الأحياء'}</Text>
@@ -157,14 +157,23 @@ export default function HomeScreen() {
               <Text style={styles.modalTitle}>اختر المدينة</Text>
               <TouchableOpacity testID="close-city-filter" onPress={() => setShowCityFilter(false)}><Ionicons name="close" size={24} color={Colors.text} /></TouchableOpacity>
             </View>
-            <TouchableOpacity style={styles.pickerItem} onPress={() => { setSelectedCity(''); setSelectedNeighborhood(''); setShowCityFilter(false); }}>
-              <Text style={styles.pickerItemText}>كل المدن</Text>
-            </TouchableOpacity>
-            {CITIES.map(c => (
-              <TouchableOpacity key={c.name} style={styles.pickerItem} onPress={() => { setSelectedCity(c.name); setSelectedNeighborhood(''); setShowCityFilter(false); }}>
-                <Text style={styles.pickerItemText}>{c.name}</Text>
+            <ScrollView style={{ maxHeight: 400 }}>
+              <TouchableOpacity style={styles.pickerItem} onPress={() => { setSelectedCity(''); setSelectedNeighborhood(''); setShowCityFilter(false); }}>
+                <Text style={[styles.pickerItemText, { fontWeight: '700', color: Colors.primary }]}>كل المدن</Text>
               </TouchableOpacity>
-            ))}
+              {REGIONS.map(region => (
+                <View key={region.name}>
+                  <View style={{ backgroundColor: Colors.primaryLight, paddingHorizontal: 20, paddingVertical: 10 }}>
+                    <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.primary, textAlign: 'right', writingDirection: 'rtl' }}>{region.name}</Text>
+                  </View>
+                  {region.cities.map(c => (
+                    <TouchableOpacity key={c.name} style={styles.pickerItem} onPress={() => { setSelectedCity(c.name); setSelectedNeighborhood(''); setShowCityFilter(false); }}>
+                      <Text style={styles.pickerItemText}>{c.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ))}
+            </ScrollView>
           </View>
         </View>
       </Modal>
