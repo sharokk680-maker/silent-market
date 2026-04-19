@@ -20,9 +20,9 @@ const TEST_INTERSTITIAL_IOS = 'ca-app-pub-3940256099942544/4411468910';
 // ==========================================
 // PUT YOUR REAL AD UNIT IDs HERE:
 // ==========================================
-const REAL_BANNER_ANDROID = '';  // e.g. 'ca-app-pub-XXXXXXXX/XXXXXXXX'
+const REAL_BANNER_ANDROID = 'ca-app-pub-6477118863613720/5128015855';
 const REAL_BANNER_IOS = '';
-const REAL_INTERSTITIAL_ANDROID = '';  // e.g. 'ca-app-pub-XXXXXXXX/XXXXXXXX'
+const REAL_INTERSTITIAL_ANDROID = 'ca-app-pub-6477118863613720/9832501447';
 const REAL_INTERSTITIAL_IOS = '';
 
 // Use real IDs if available, otherwise fallback to test IDs
