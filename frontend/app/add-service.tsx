@@ -21,13 +21,6 @@ export default function AddServiceScreen() {
       setError('يرجى ملء العنوان والوصف');
       return;
     }
-    if (!user?.isPremium && user?.role !== 'admin') {
-      Alert.alert('اشتراك مطلوب', 'يجب الاشتراك في Premium لنشر الخدمات', [
-        { text: 'إلغاء', style: 'cancel' },
-        { text: 'اشتراك', onPress: () => { router.back(); router.push('/subscription'); } },
-      ]);
-      return;
-    }
     setError('');
     setLoading(true);
     try {
@@ -62,13 +55,6 @@ export default function AddServiceScreen() {
               <Text style={styles.errorText}>{error}</Text>
             </View>
           ) : null}
-
-          {!user?.isPremium && user?.role !== 'admin' && (
-            <View style={styles.premiumNotice}>
-              <Ionicons name="star" size={20} color={Colors.secondary} />
-              <Text style={styles.premiumNoticeText}>تحتاج اشتراك Premium لنشر الخدمات</Text>
-            </View>
-          )}
 
           <Text style={styles.label}>عنوان الخدمة *</Text>
           <TextInput testID="service-title-input" style={styles.input} placeholder="مثال: كهربائي لمنزل في عين السبع" placeholderTextColor={Colors.textLight} value={title} onChangeText={setTitle} textAlign="right" writingDirection="rtl" />

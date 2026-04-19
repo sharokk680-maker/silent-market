@@ -450,8 +450,6 @@ async def list_services(request: Request, city: str = "", neighborhood: str = ""
 @api_router.post("/services")
 async def create_service(req: ServiceCreateReq, request: Request):
     user = await get_current_user(request)
-    if not user.get("isPremium") and user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="يجب الاشتراك في Premium لنشر الخدمات")
 
     doc = {
         "userId": str(user["_id"]), "userName": user.get("name", ""),
@@ -564,9 +562,8 @@ async def send_message(req: MessageReq, request: Request):
     uid = str(user["_id"])
 
     if not user.get("isPremium") and user.get("role") != "admin":
-        existing = await db.messages.find_one({"fromUserId": req.toUserId, "toUserId": uid})
-        if not existing:
-            raise HTTPException(status_code=403, detail="يجب الاشتراك في Premium لبدء محادثة جديدة")
+        # App is free - all users can message. Keep check commented for reference.
+        pass
 
     doc = {
         "fromUserId": uid, "toUserId": req.toUserId,

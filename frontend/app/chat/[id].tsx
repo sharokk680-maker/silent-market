@@ -6,6 +6,7 @@ import { useAuth } from '../../src/context/AuthContext';
 import { Colors } from '../../src/constants/colors';
 import { apiGet, apiPost } from '../../src/utils/api';
 import { Ionicons } from '@expo/vector-icons';
+import { loadInterstitialAd, showInterstitialAd } from '../../src/components/Ads';
 
 type Message = {
   id: string; fromUserId: string; toUserId: string;
@@ -32,6 +33,11 @@ export default function ChatScreen() {
   };
 
   useEffect(() => {
+    // Show interstitial ad when opening chat
+    showInterstitialAd();
+    // Pre-load next interstitial
+    loadInterstitialAd();
+
     loadMessages().finally(() => setLoading(false));
     const interval = setInterval(loadMessages, 5000);
     return () => clearInterval(interval);

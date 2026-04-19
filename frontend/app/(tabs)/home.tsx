@@ -7,6 +7,7 @@ import { Colors } from '../../src/constants/colors';
 import { REGIONS, ALL_CITIES, getNeighborhoods } from '../../src/constants/cities';
 import { apiGet } from '../../src/utils/api';
 import { Ionicons } from '@expo/vector-icons';
+import { AdBanner, InlineAd } from '../../src/components/Ads';
 
 type Service = {
   id: string; userId: string; userName: string; title: string;
@@ -133,7 +134,12 @@ export default function HomeScreen() {
         <FlatList
           data={services}
           keyExtractor={item => item.id}
-          renderItem={renderService}
+          renderItem={({ item, index }) => (
+            <>
+              {renderService({ item })}
+              {(index + 1) % 3 === 0 && <InlineAd />}
+            </>
+          )}
           contentContainerStyle={styles.list}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
           ListEmptyComponent={
@@ -145,6 +151,8 @@ export default function HomeScreen() {
           }
         />
       )}
+
+      <AdBanner />
 
       <TouchableOpacity testID="add-service-fab" style={styles.fab} onPress={() => router.push('/add-service')}>
         <Ionicons name="add" size={30} color="#FFF" />
