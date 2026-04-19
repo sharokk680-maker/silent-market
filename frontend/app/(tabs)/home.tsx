@@ -70,11 +70,6 @@ export default function HomeScreen() {
             <Text style={styles.cardTime}>{timeAgo(item.createdAt)}</Text>
           </View>
         </View>
-        {item.isPremiumUser && (
-          <View style={styles.premiumBadge}>
-            <Ionicons name="star" size={12} color="#FFF" />
-          </View>
-        )}
       </View>
       <Text style={styles.cardTitle}>{item.title}</Text>
       <Text style={styles.cardDesc} numberOfLines={2}>{item.description}</Text>

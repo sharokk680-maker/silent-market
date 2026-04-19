@@ -42,21 +42,10 @@ export default function ProfileScreen() {
             <Ionicons name="location" size={16} color={Colors.textMuted} />
             <Text style={styles.locationText}>{user?.city} - {user?.neighborhood}</Text>
           </View>
-          {user?.isPremium ? (
-            <View style={styles.premiumTag}>
-              <Ionicons name="star" size={14} color="#FFF" />
-              <Text style={styles.premiumText}>Premium</Text>
-            </View>
-          ) : (
-            <View style={styles.freeTag}>
-              <Text style={styles.freeText}>حساب مجاني</Text>
-            </View>
-          )}
         </View>
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>الحساب</Text>
-          <MenuItem icon="diamond-outline" label="إدارة الاشتراك" onPress={() => router.push('/subscription')} testId="subscription-menu-btn" badge={!user?.isPremium ? 'ترقية' : null} />
           <MenuItem icon="people-outline" label="إحالة الأصدقاء" onPress={() => router.push('/referral')} testId="referral-menu-btn" />
         </View>
 
