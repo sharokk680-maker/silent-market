@@ -6,15 +6,14 @@ import { Platform } from 'react-native';
 // Replace these TEST IDs with your REAL AdMob IDs before publishing
 // 
 // To get your real IDs:
-// 1. Go to https://admob.google.coنm
+// 1. Go to https://admob.google.com
 // 2. Create ad units for your app
 // 3. Replace the IDs below
 // ==========================================
 
 // TEST Ad Unit IDs (Google's official test IDs - safe for development)
-const TEST_BANNER_ANDROID = 
-no 
-const TEST_BANNER_IOS = 
+const TEST_BANNER_ANDROID = 'ca-app-pub-3940256099942544/6300978111';
+const TEST_BANNER_IOS = 'ca-app-pub-3940256099942544/2934735716';
 const TEST_INTERSTITIAL_ANDROID = 'ca-app-pub-3940256099942544/1033173712';
 const TEST_INTERSTITIAL_IOS = 'ca-app-pub-3940256099942544/4411468910';
 
