@@ -1,16 +1,16 @@
 {
   "expo": {
-    "name": "Silent Market - السوق الصامت",
+    "name": "Souqssamit - السوق الصامت",
     "slug": "silent-market",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "silentmarket",
+    "scheme": "souqssamit",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.silentmarket.app"
+      "bundleIdentifier": "com.souqssamit.silentmarket"
     },
     "android": {
       "adaptiveIcon": {
@@ -18,9 +18,11 @@
         "backgroundColor": "#4A5D23"
       },
       "edgeToEdgeEnabled": true,
-      "package": "com.silentmarket.app",
+      "package": "com.souqssamit.silentmarket",
       "versionCode": 1,
-      "permissions": []
+      "permissions": [
+        "com.google.android.gms.permission.AD_ID"
+      ]
     },
     "web": {
       "bundler": "metro",
