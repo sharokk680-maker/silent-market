@@ -33,6 +33,11 @@ app = FastAPI(title="Silent Market API")
 api_router = APIRouter(prefix="/api")
 
 
+@app.get("/health")
+async def health_check():
+    return {"status": "healthy"}
+
+
 # ==================== HELPERS ====================
 
 def hash_password(password: str) -> str:
