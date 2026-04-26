@@ -19,6 +19,7 @@ export default function RootLayout() {
         <Stack.Screen name="subscription" />
         <Stack.Screen name="payment-success" />
         <Stack.Screen name="referral" />
+        <Stack.Screen name="emergency" />
       </Stack>
     </AuthProvider>
   );

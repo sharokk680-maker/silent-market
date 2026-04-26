@@ -153,6 +153,11 @@ export default function HomeScreen() {
         <Ionicons name="add" size={30} color="#FFF" />
       </TouchableOpacity>
 
+      <TouchableOpacity testID="emergency-fab" style={styles.emergencyFab} onPress={() => router.push('/emergency')}>
+        <Ionicons name="warning" size={24} color="#FFF" />
+        <Text style={styles.emergencyFabText}>طوارئ</Text>
+      </TouchableOpacity>
+
       <Modal visible={showCityFilter} transparent animationType="slide">
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
@@ -218,6 +223,8 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: 20, fontWeight: '600', color: Colors.text, marginTop: 16, writingDirection: 'rtl' },
   emptyText: { fontSize: 14, color: Colors.textMuted, marginTop: 8, writingDirection: 'rtl' },
   fab: { position: 'absolute', bottom: 24, left: 24, width: 60, height: 60, borderRadius: 30, backgroundColor: Colors.secondary, alignItems: 'center', justifyContent: 'center', shadowColor: Colors.secondary, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 8, elevation: 6 },
+  emergencyFab: { position: 'absolute', bottom: 24, right: 24, flexDirection: 'row-reverse', alignItems: 'center', backgroundColor: '#D32F2F', paddingHorizontal: 16, paddingVertical: 14, borderRadius: 28, gap: 6, shadowColor: '#D32F2F', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 8, elevation: 6 },
+  emergencyFabText: { fontSize: 14, fontWeight: '700', color: '#FFF', writingDirection: 'rtl' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   modalContent: { backgroundColor: Colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '60%', paddingBottom: 32 },
   modalHeader: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', padding: 20, borderBottomWidth: 1, borderBottomColor: Colors.border },

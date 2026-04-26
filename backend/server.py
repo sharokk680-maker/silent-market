@@ -187,6 +187,18 @@ class SubReq(BaseModel):
     plan: str
 
 
+class RatingReq(BaseModel):
+    toUserId: str
+    serviceId: str
+    stars: int  # 1-5
+    comment: str = ""
+
+
+class EmergencyReq(BaseModel):
+    serviceType: str  # "كهربائي" / "سباك" / "قفال" / "أخرى"
+    description: str = ""
+
+
 class CheckoutReq(BaseModel):
     plan: str  # "monthly" or "annual"
     originUrl: str
@@ -670,6 +682,187 @@ async def apply_promo(req: PromoReq, request: Request):
 
 
 # ==================== REFERRALS ====================
+
+# ==================== RATINGS ====================
+
+@api_router.post("/ratings")
+async def create_rating(req: RatingReq, request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    if uid == req.toUserId:
+        raise HTTPException(status_code=400, detail="لا يمكنك تقييم نفسك")
+    if req.stars < 1 or req.stars > 5:
+        raise HTTPException(status_code=400, detail="التقييم يجب أن يكون بين 1 و 5")
+
+    existing = await db.ratings.find_one({"fromUserId": uid, "serviceId": req.serviceId})
+    if existing:
+        raise HTTPException(status_code=400, detail="لقد قيّمت هذه الخدمة بالفعل")
+
+    doc = {
+        "fromUserId": uid, "toUserId": req.toUserId,
+        "serviceId": req.serviceId,
+        "stars": req.stars, "comment": req.comment,
+        "fromUserName": user.get("name", ""),
+        "createdAt": datetime.now(timezone.utc),
+    }
+    await db.ratings.insert_one(doc)
+
+    # Update user average rating
+    pipeline = [
+        {"$match": {"toUserId": req.toUserId}},
+        {"$group": {"_id": None, "avg": {"$avg": "$stars"}, "count": {"$sum": 1}}},
+    ]
+    stats = await db.ratings.aggregate(pipeline).to_list(1)
+    if stats:
+        avg = round(stats[0]["avg"], 1)
+        count = stats[0]["count"]
+        level = "bronze"
+        if count >= 50 and avg >= 4.5:
+            level = "diamond"
+        elif count >= 25 and avg >= 4.0:
+            level = "gold"
+        elif count >= 10 and avg >= 3.5:
+            level = "silver"
+        await db.users.update_one(
+            {"_id": ObjectId(req.toUserId)},
+            {"$set": {"rating": avg, "totalRatings": count, "workerLevel": level}}
+        )
+
+    return {"message": "تم التقييم بنجاح", "stars": req.stars}
+
+
+@api_router.get("/ratings/{user_id}")
+async def get_ratings(user_id: str, page: int = 1, limit: int = 20):
+    skip = (page - 1) * limit
+    ratings = await db.ratings.find({"toUserId": user_id}).sort("createdAt", -1).skip(skip).limit(limit).to_list(limit)
+    total = await db.ratings.count_documents({"toUserId": user_id})
+
+    result = []
+    for r in ratings:
+        created = r.get("createdAt")
+        result.append({
+            "id": str(r["_id"]),
+            "fromUserId": r.get("fromUserId", ""),
+            "fromUserName": r.get("fromUserName", ""),
+            "stars": r.get("stars", 0),
+            "comment": r.get("comment", ""),
+            "createdAt": created.isoformat() if isinstance(created, datetime) else created,
+        })
+
+    pipeline = [
+        {"$match": {"toUserId": user_id}},
+        {"$group": {"_id": None, "avg": {"$avg": "$stars"}, "count": {"$sum": 1}}},
+    ]
+    stats = await db.ratings.aggregate(pipeline).to_list(1)
+    avg = round(stats[0]["avg"], 1) if stats else 0
+    count = stats[0]["count"] if stats else 0
+
+    return {"ratings": result, "total": total, "average": avg, "count": count}
+
+
+# ==================== EMERGENCY ====================
+
+@api_router.post("/emergency")
+async def create_emergency(req: EmergencyReq, request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    active = await db.emergency_requests.find_one({"userId": uid, "status": "pending"})
+    if active:
+        raise HTTPException(status_code=400, detail="لديك طلب طوارئ نشط بالفعل")
+
+    doc = {
+        "userId": uid, "userName": user.get("name", ""),
+        "serviceType": req.serviceType,
+        "description": req.description,
+        "city": user.get("city", ""), "neighborhood": user.get("neighborhood", ""),
+        "status": "pending", "acceptedBy": None, "acceptedByName": None,
+        "createdAt": datetime.now(timezone.utc),
+        "expiresAt": datetime.now(timezone.utc) + timedelta(hours=2),
+    }
+    result = await db.emergency_requests.insert_one(doc)
+    doc["_id"] = result.inserted_id
+
+    return {"emergency": {
+        "id": str(result.inserted_id),
+        "serviceType": doc["serviceType"], "description": doc["description"],
+        "city": doc["city"], "neighborhood": doc["neighborhood"],
+        "status": "pending", "createdAt": doc["createdAt"].isoformat(),
+    }}
+
+
+@api_router.get("/emergency")
+async def list_emergencies(request: Request, city: str = "", status: str = "pending"):
+    user = await get_current_user(request)
+    query = {"status": status}
+    if city:
+        query["city"] = city
+    else:
+        query["city"] = user.get("city", "")
+
+    emergencies = await db.emergency_requests.find(query).sort("createdAt", -1).to_list(20)
+    result = []
+    for e in emergencies:
+        created = e.get("createdAt")
+        result.append({
+            "id": str(e["_id"]),
+            "userId": e.get("userId", ""), "userName": e.get("userName", ""),
+            "serviceType": e.get("serviceType", ""),
+            "description": e.get("description", ""),
+            "city": e.get("city", ""), "neighborhood": e.get("neighborhood", ""),
+            "status": e.get("status", ""),
+            "acceptedBy": e.get("acceptedBy"), "acceptedByName": e.get("acceptedByName"),
+            "createdAt": created.isoformat() if isinstance(created, datetime) else created,
+        })
+    return {"emergencies": result}
+
+
+@api_router.post("/emergency/{emergency_id}/accept")
+async def accept_emergency(emergency_id: str, request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    try:
+        emg = await db.emergency_requests.find_one({"_id": ObjectId(emergency_id)})
+    except Exception:
+        raise HTTPException(status_code=404, detail="طلب غير موجود")
+    if not emg:
+        raise HTTPException(status_code=404, detail="طلب غير موجود")
+    if emg["status"] != "pending":
+        raise HTTPException(status_code=400, detail="تم قبول هذا الطلب بالفعل")
+    if emg["userId"] == uid:
+        raise HTTPException(status_code=400, detail="لا يمكنك قبول طلبك الخاص")
+
+    await db.emergency_requests.update_one(
+        {"_id": ObjectId(emergency_id)},
+        {"$set": {"status": "accepted", "acceptedBy": uid, "acceptedByName": user.get("name", "")}}
+    )
+    return {"message": "تم قبول طلب الطوارئ", "acceptedBy": uid}
+
+
+@api_router.post("/emergency/{emergency_id}/complete")
+async def complete_emergency(emergency_id: str, request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    try:
+        emg = await db.emergency_requests.find_one({"_id": ObjectId(emergency_id)})
+    except Exception:
+        raise HTTPException(status_code=404, detail="طلب غير موجود")
+    if not emg:
+        raise HTTPException(status_code=404, detail="طلب غير موجود")
+    if emg["userId"] != uid and emg.get("acceptedBy") != uid:
+        raise HTTPException(status_code=403, detail="غير مصرح")
+
+    await db.emergency_requests.update_one(
+        {"_id": ObjectId(emergency_id)},
+        {"$set": {"status": "completed"}}
+    )
+    return {"message": "تم إتمام الخدمة الطارئة"}
+
+
+# ==================== REFERRALS (original) ====================
 
 @api_router.get("/referral")
 async def referral_info(request: Request):
