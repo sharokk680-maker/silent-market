@@ -70,6 +70,9 @@ export default function HomeScreen() {
             <Text style={styles.cardTime}>{timeAgo(item.createdAt)}</Text>
           </View>
         </View>
+        <TouchableOpacity testID={`gratitude-btn-${item.id}`} style={styles.gratitudeBtn} onPress={() => router.push({ pathname: '/gratitude', params: { id: item.userId, name: item.userName, serviceId: item.id } })}>
+          <Text style={styles.gratitudeBtnText}>💚 شكر</Text>
+        </TouchableOpacity>
       </View>
       <Text style={styles.cardTitle}>{item.title}</Text>
       <Text style={styles.cardDesc} numberOfLines={2}>{item.description}</Text>
@@ -211,6 +214,8 @@ const styles = StyleSheet.create({
   cardUserInfo: {},
   cardUserName: { fontSize: 14, fontWeight: '600', color: Colors.text, textAlign: 'right', writingDirection: 'rtl' },
   cardTime: { fontSize: 11, color: Colors.textLight, textAlign: 'right', marginTop: 2 },
+  gratitudeBtn: { backgroundColor: '#E8F5E9', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
+  gratitudeBtnText: { fontSize: 13, fontWeight: '600', color: Colors.success },
   premiumBadge: { width: 24, height: 24, borderRadius: 12, backgroundColor: Colors.secondary, alignItems: 'center', justifyContent: 'center' },
   cardTitle: { fontSize: 17, fontWeight: '700', color: Colors.text, textAlign: 'right', writingDirection: 'rtl', marginBottom: 6 },
   cardDesc: { fontSize: 14, color: Colors.textMuted, textAlign: 'right', writingDirection: 'rtl', lineHeight: 22, marginBottom: 12 },

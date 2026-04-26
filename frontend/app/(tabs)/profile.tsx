@@ -46,6 +46,8 @@ export default function ProfileScreen() {
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>الحساب</Text>
+          <MenuItem icon="heart-outline" label="نقاط الامتنان 💚" onPress={() => router.push('/points')} testId="points-menu-btn" />
+          <MenuItem icon="hand-left-outline" label="طلبات المساعدة 🤝" onPress={() => router.push('/help-requests')} testId="help-menu-btn" />
           <MenuItem icon="people-outline" label="إحالة الأصدقاء" onPress={() => router.push('/referral')} testId="referral-menu-btn" />
         </View>
 
