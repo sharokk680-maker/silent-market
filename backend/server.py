@@ -199,6 +199,23 @@ class EmergencyReq(BaseModel):
     description: str = ""
 
 
+class GratitudeReq(BaseModel):
+    toUserId: str
+    serviceId: str = ""
+    tipAmount: float = 0
+    badges: list = []
+    comment: str = ""
+
+
+class HelpRequestReq(BaseModel):
+    title: str
+    description: str
+    pointsRequired: int = 0
+
+
+VALID_BADGES = ["محترم", "سريع", "بشوش", "متقن", "ملتزم", "أمين", "نظيف", "متواصل"]
+
+
 class CheckoutReq(BaseModel):
     plan: str  # "monthly" or "annual"
     originUrl: str
@@ -902,6 +919,257 @@ async def get_leaderboard(city: str = ""):
     active = [{"userId": a["_id"], "userName": a.get("userName", ""), "servicesCount": a["count"]} for a in top_active]
 
     return {"topWorkers": workers, "topActive": active}
+
+
+# ==================== GRATITUDE (TIPS + BADGES) ====================
+
+@api_router.post("/gratitude")
+async def send_gratitude(req: GratitudeReq, request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+    if uid == req.toUserId:
+        raise HTTPException(status_code=400, detail="لا يمكنك شكر نفسك")
+
+    valid_badges = [b for b in req.badges if b in VALID_BADGES]
+
+    doc = {
+        "fromUserId": uid, "fromUserName": user.get("name", ""),
+        "toUserId": req.toUserId, "serviceId": req.serviceId,
+        "tipAmount": max(0, req.tipAmount), "tipStatus": "paid" if req.tipAmount > 0 else "none",
+        "badges": valid_badges, "comment": req.comment,
+        "createdAt": datetime.now(timezone.utc),
+    }
+    await db.gratitude.insert_one(doc)
+
+    # Update worker badges count
+    for badge in valid_badges:
+        await db.worker_badges.update_one(
+            {"workerId": req.toUserId, "badge": badge},
+            {"$inc": {"count": 1}, "$set": {"lastReceived": datetime.now(timezone.utc)}},
+            upsert=True
+        )
+
+    # Give gratitude points to the giver (for being grateful)
+    if valid_badges or req.tipAmount > 0:
+        points = len(valid_badges) + (2 if req.tipAmount > 0 else 0)
+        await db.gratitude_points.update_one(
+            {"userId": uid},
+            {"$inc": {"balance": points, "totalEarned": points}, "$set": {"lastUpdated": datetime.now(timezone.utc)}},
+            upsert=True
+        )
+        await db.gratitude_transactions.insert_one({
+            "userId": uid, "amount": points, "type": "earn",
+            "reason": "شكر عامل", "relatedUserId": req.toUserId,
+            "createdAt": datetime.now(timezone.utc),
+        })
+
+    return {"message": "شكراً لك! تم إرسال الامتنان", "badges": valid_badges, "tipAmount": req.tipAmount}
+
+
+@api_router.get("/gratitude/worker/{worker_id}")
+async def get_worker_badges(worker_id: str):
+    badges = await db.worker_badges.find({"workerId": worker_id}).to_list(20)
+    result = []
+    for b in badges:
+        result.append({"badge": b.get("badge", ""), "count": b.get("count", 0)})
+    result.sort(key=lambda x: x["count"], reverse=True)
+
+    tips = await db.gratitude.aggregate([
+        {"$match": {"toUserId": worker_id, "tipAmount": {"$gt": 0}}},
+        {"$group": {"_id": None, "total": {"$sum": "$tipAmount"}, "count": {"$sum": 1}}},
+    ]).to_list(1)
+    tip_total = tips[0]["total"] if tips else 0
+    tip_count = tips[0]["count"] if tips else 0
+
+    return {"badges": result, "tipTotal": tip_total, "tipCount": tip_count}
+
+
+# ==================== GRATITUDE POINTS ====================
+
+@api_router.get("/points")
+async def get_my_points(request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+    points = await db.gratitude_points.find_one({"userId": uid})
+    if not points:
+        return {"balance": 0, "totalEarned": 0, "totalSpent": 0}
+    return {"balance": points.get("balance", 0), "totalEarned": points.get("totalEarned", 0), "totalSpent": points.get("totalSpent", 0)}
+
+
+@api_router.get("/points/history")
+async def get_points_history(request: Request, page: int = 1, limit: int = 20):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+    skip = (page - 1) * limit
+    txns = await db.gratitude_transactions.find({"userId": uid}).sort("createdAt", -1).skip(skip).limit(limit).to_list(limit)
+    result = []
+    for t in txns:
+        created = t.get("createdAt")
+        result.append({
+            "id": str(t["_id"]),
+            "amount": t.get("amount", 0), "type": t.get("type", ""),
+            "reason": t.get("reason", ""),
+            "createdAt": created.isoformat() if isinstance(created, datetime) else created,
+        })
+    return {"transactions": result}
+
+
+@api_router.post("/points/give")
+async def give_points(request: Request, toUserId: str = "", amount: int = 0, reason: str = ""):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    body = await request.json()
+    to_uid = body.get("toUserId", "")
+    amt = body.get("amount", 0)
+    rsn = body.get("reason", "مساعدة جار")
+
+    if amt <= 0:
+        raise HTTPException(status_code=400, detail="المبلغ يجب أن يكون أكبر من صفر")
+
+    my_points = await db.gratitude_points.find_one({"userId": uid})
+    balance = my_points.get("balance", 0) if my_points else 0
+    if balance < amt:
+        raise HTTPException(status_code=400, detail="رصيد النقاط غير كافٍ")
+
+    # Deduct from giver
+    await db.gratitude_points.update_one(
+        {"userId": uid},
+        {"$inc": {"balance": -amt, "totalSpent": amt}, "$set": {"lastUpdated": datetime.now(timezone.utc)}}
+    )
+    await db.gratitude_transactions.insert_one({
+        "userId": uid, "amount": -amt, "type": "spend",
+        "reason": rsn, "relatedUserId": to_uid,
+        "createdAt": datetime.now(timezone.utc),
+    })
+
+    # Add to receiver
+    if to_uid:
+        await db.gratitude_points.update_one(
+            {"userId": to_uid},
+            {"$inc": {"balance": amt, "totalEarned": amt}, "$set": {"lastUpdated": datetime.now(timezone.utc)}},
+            upsert=True
+        )
+        await db.gratitude_transactions.insert_one({
+            "userId": to_uid, "amount": amt, "type": "earn",
+            "reason": rsn, "relatedUserId": uid,
+            "createdAt": datetime.now(timezone.utc),
+        })
+
+    return {"message": f"تم إرسال {amt} نقطة امتنان", "newBalance": balance - amt}
+
+
+# ==================== HELP REQUESTS ====================
+
+@api_router.post("/help-requests")
+async def create_help_request(req: HelpRequestReq, request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    doc = {
+        "userId": uid, "userName": user.get("name", ""),
+        "title": req.title, "description": req.description,
+        "pointsRequired": req.pointsRequired,
+        "city": user.get("city", ""), "neighborhood": user.get("neighborhood", ""),
+        "status": "pending", "acceptedBy": None, "acceptedByName": None,
+        "createdAt": datetime.now(timezone.utc),
+    }
+    result = await db.help_requests.insert_one(doc)
+
+    return {"helpRequest": {
+        "id": str(result.inserted_id), "title": doc["title"],
+        "description": doc["description"], "pointsRequired": doc["pointsRequired"],
+        "city": doc["city"], "neighborhood": doc["neighborhood"],
+        "status": "pending", "createdAt": doc["createdAt"].isoformat(),
+    }}
+
+
+@api_router.get("/help-requests")
+async def list_help_requests(request: Request, city: str = "", status: str = "pending"):
+    user = await get_current_user(request)
+    query = {"status": status}
+    if city:
+        query["city"] = city
+    else:
+        query["city"] = user.get("city", "")
+
+    requests_list = await db.help_requests.find(query).sort("createdAt", -1).to_list(20)
+    result = []
+    for r in requests_list:
+        created = r.get("createdAt")
+        result.append({
+            "id": str(r["_id"]), "userId": r.get("userId", ""),
+            "userName": r.get("userName", ""), "title": r.get("title", ""),
+            "description": r.get("description", ""),
+            "pointsRequired": r.get("pointsRequired", 0),
+            "city": r.get("city", ""), "neighborhood": r.get("neighborhood", ""),
+            "status": r.get("status", ""), "acceptedBy": r.get("acceptedBy"),
+            "acceptedByName": r.get("acceptedByName"),
+            "createdAt": created.isoformat() if isinstance(created, datetime) else created,
+        })
+    return {"helpRequests": result}
+
+
+@api_router.post("/help-requests/{request_id}/accept")
+async def accept_help_request(request_id: str, request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    try:
+        hr = await db.help_requests.find_one({"_id": ObjectId(request_id)})
+    except Exception:
+        raise HTTPException(status_code=404, detail="طلب غير موجود")
+    if not hr:
+        raise HTTPException(status_code=404, detail="طلب غير موجود")
+    if hr["status"] != "pending":
+        raise HTTPException(status_code=400, detail="تم قبول هذا الطلب بالفعل")
+    if hr["userId"] == uid:
+        raise HTTPException(status_code=400, detail="لا يمكنك قبول طلبك الخاص")
+
+    await db.help_requests.update_one(
+        {"_id": ObjectId(request_id)},
+        {"$set": {"status": "accepted", "acceptedBy": uid, "acceptedByName": user.get("name", "")}}
+    )
+
+    # Give points to the helper
+    points = max(hr.get("pointsRequired", 1), 1)
+    await db.gratitude_points.update_one(
+        {"userId": uid},
+        {"$inc": {"balance": points, "totalEarned": points}, "$set": {"lastUpdated": datetime.now(timezone.utc)}},
+        upsert=True
+    )
+    await db.gratitude_transactions.insert_one({
+        "userId": uid, "amount": points, "type": "earn",
+        "reason": f"مساعدة: {hr.get('title', '')}", "relatedUserId": hr["userId"],
+        "createdAt": datetime.now(timezone.utc),
+    })
+
+    return {"message": "تم قبول طلب المساعدة! ستحصل على نقاط امتنان عند إتمامها"}
+
+
+# ==================== WELCOME BONUS ====================
+
+@api_router.post("/points/welcome-bonus")
+async def request_welcome_bonus(request: Request):
+    user = await get_current_user(request)
+    uid = str(user["_id"])
+
+    existing = await db.gratitude_points.find_one({"userId": uid, "welcomeBonus": True})
+    if existing:
+        raise HTTPException(status_code=400, detail="لقد حصلت على بونص الترحيب بالفعل")
+
+    await db.gratitude_points.update_one(
+        {"userId": uid},
+        {"$inc": {"balance": 20, "totalEarned": 20}, "$set": {"lastUpdated": datetime.now(timezone.utc), "welcomeBonus": True}},
+        upsert=True
+    )
+    await db.gratitude_transactions.insert_one({
+        "userId": uid, "amount": 20, "type": "bonus",
+        "reason": "بونص ترحيب - مرحباً بك في مجتمع السوق الصامت",
+        "createdAt": datetime.now(timezone.utc),
+    })
+
+    return {"message": "مبروك! حصلت على 20 نقطة امتنان كبونص ترحيب", "points": 20}
 
 
 # ==================== REFERRALS ====================
