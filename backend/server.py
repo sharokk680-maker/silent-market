@@ -864,6 +864,48 @@ async def complete_emergency(emergency_id: str, request: Request):
 
 # ==================== REFERRALS (original) ====================
 
+# ==================== LEADERBOARD ====================
+
+@api_router.get("/leaderboard")
+async def get_leaderboard(city: str = ""):
+    query = {}
+    if city:
+        query["city"] = city
+
+    # Top workers by rating
+    top_workers = await db.users.find(
+        {**query, "totalRatings": {"$gt": 0}},
+        {"_id": 1, "name": 1, "city": 1, "neighborhood": 1, "rating": 1, "totalRatings": 1, "workerLevel": 1}
+    ).sort([("rating", -1), ("totalRatings", -1)]).limit(10).to_list(10)
+
+    workers = []
+    for w in top_workers:
+        workers.append({
+            "id": str(w["_id"]),
+            "name": w.get("name", ""),
+            "city": w.get("city", ""),
+            "neighborhood": w.get("neighborhood", ""),
+            "rating": w.get("rating", 0),
+            "totalRatings": w.get("totalRatings", 0),
+            "workerLevel": w.get("workerLevel", "bronze"),
+        })
+
+    # Top active users (most services posted this week)
+    week_ago = datetime.now(timezone.utc) - timedelta(days=7)
+    pipeline = [
+        {"$match": {"createdAt": {"$gte": week_ago}}},
+        {"$group": {"_id": "$userId", "count": {"$sum": 1}, "userName": {"$first": "$userName"}}},
+        {"$sort": {"count": -1}},
+        {"$limit": 5},
+    ]
+    top_active = await db.services.aggregate(pipeline).to_list(5)
+    active = [{"userId": a["_id"], "userName": a.get("userName", ""), "servicesCount": a["count"]} for a in top_active]
+
+    return {"topWorkers": workers, "topActive": active}
+
+
+# ==================== REFERRALS ====================
+
 @api_router.get("/referral")
 async def referral_info(request: Request):
     user = await get_current_user(request)
